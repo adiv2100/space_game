@@ -153,7 +153,8 @@ let enemyShots = [];
 let enemySpawnTimer = 0;
 
 let stars = [];
-
+let highScore = 0;
+let bestLevel = 0;
 let score = 0;
 let lives = 3;
 let gameOver = false;
@@ -162,6 +163,55 @@ let lastShot = 0;
 let spawnTimer = 0;
 
 let invincibleUntil = 0; // חסינות אחרי פגיעה (ms)
+// ---------- Levels (by score) ----------
+// במקום spawnFactor נקרא לזה spawnRate (קצב ספון)
+// ערך קטן = איטי, ערך גדול = מהיר
+
+// בתוך ה-LEVELS:
+// ---------- Levels (by score) ----------
+const LEVELS = [
+  { score: 0,    enemySpeedMul: 0.4, spawnRate: 0.3, fireRateMul: 0.5 },  // התחלה איטית מאוד
+  { score: 100,  enemySpeedMul: 0.5, spawnRate: 0.4, fireRateMul: 0.6 },
+  { score: 250,  enemySpeedMul: 0.65, spawnRate: 0.55, fireRateMul: 0.75 },
+  { score: 450,  enemySpeedMul: 0.8, spawnRate: 0.7, fireRateMul: 0.9 },
+  { score: 700,  enemySpeedMul: 0.95, spawnRate: 0.85, fireRateMul: 1.1 },
+  { score: 1000, enemySpeedMul: 1.1, spawnRate: 1.0, fireRateMul: 1.3 },   // רמה בסיסית
+  { score: 1400, enemySpeedMul: 1.25, spawnRate: 1.2, fireRateMul: 1.5 },
+  { score: 1900, enemySpeedMul: 1.4, spawnRate: 1.4, fireRateMul: 1.7 },
+  { score: 2500, enemySpeedMul: 1.6, spawnRate: 1.6, fireRateMul: 1.9 },
+  { score: 3200, enemySpeedMul: 1.8, spawnRate: 1.8, fireRateMul: 2.1 },
+  { score: 4000, enemySpeedMul: 2.0, spawnRate: 2.0, fireRateMul: 2.3 },
+];
+
+let enemySpeedFactor = 1;
+let spawnRate = 1; // שינוי שם מ-spawnFactor ל-spawnRate
+let fireRateFactor = 1;
+let currentLevelIndex = 0;  // הוסף את זה
+
+function getLevelByScore(score) {
+  let idx = 0;
+  for (let i = 0; i < LEVELS.length; i++) {
+    if (score >= LEVELS[i].score) idx = i;
+  }
+  return LEVELS[idx];
+}
+
+// ---------- HUD ----------
+// ---------- HUD ----------
+// ---------- HUD ----------
+function updateHUD() {
+  scoreEl.textContent = String(score);
+  const hearts = "❤️".repeat(Math.max(0, lives));
+  livesEl.textContent = lives > 0 ? `${hearts} (${lives})` : "💀 (0)";
+  
+  // תצוגת שלב קבועה (לא רק במעבר שלב)
+  const levelEl = document.getElementById("level");
+  if (levelEl) {
+    levelEl.textContent = `שלב ${currentLevelIndex + 1}`;
+  }
+}
+// במערכת הירי של האויבים - עדכון:
+// במקום ה-rnd(600, 1100) הקבוע, יש להכפיל ב-fireRateFactor
 // ---------- Mobile buttons ----------
 // ---------- Keyboard input ----------
 addEventListener("keydown", (e) => {
@@ -200,12 +250,9 @@ const ship = {
 };
 
 // ---------- HUD ----------
-function updateHUD() {
-  scoreEl.textContent = String(score);
-  const hearts = "❤️".repeat(Math.max(0, lives));
-  livesEl.textContent = lives > 0 ? `${hearts} (${lives})` : "💀 (0)";
-}
 
+
+// ---------- Player hit (prevents multi-hit spam) ----------
 // ---------- Player hit (prevents multi-hit spam) ----------
 function hitPlayer(now) {
   if (gameOver) return;
@@ -215,16 +262,26 @@ function hitPlayer(now) {
   playSfx("hit");
 
   invincibleUntil = now + ship.invMs;
-  updateHUD();
+
+  // עדכן HUD בסיסי
+  scoreEl.textContent = String(score);
+  const hearts = "❤️".repeat(Math.max(0, lives));
+  livesEl.textContent = lives > 0 ? `${hearts} (${lives})` : "💀 (0)";
 
   if (lives <= 0) {
     gameOver = true;
     playSfx("gameover");
-
-    hintEl.textContent = "נגמרו החיים. לחץ R להתחלה מחדש.";
+    
+    // בדוק אם זה שיא חדש
+    if (score > highScore) {
+      highScore = score;
+      bestLevel = currentLevelIndex + 1;
+      hintEl.textContent = `🎉 שיא חדש! שלב ${bestLevel} עם ${highScore} נקודות! לחץ R להתחלה מחדש.`;
+    } else {
+      hintEl.textContent = `הגעת לשלב ${currentLevelIndex + 1} עם ${score} נקודות. השיא: שלב ${bestLevel} עם ${highScore} נקודות. לחץ R להתחלה מחדש.`;
+    }
   }
 }
-
 // ---------- Stars background ----------
 function initStars() {
   stars = Array.from({length: 120}, () => ({
@@ -249,7 +306,8 @@ function spawnAsteroid() {
     x: rnd(r, W - r),
     y: -r - 10,
     r,
-    vy: rnd(1.2, 2.8) + score * 0.0008,
+    vy: (rnd(1.2, 2.8) + score * 0.0008) * enemySpeedFactor,
+
     vx: rnd(-0.6, 0.6)
   });
 }
@@ -273,11 +331,10 @@ function spawnEnemy() {
 }
 
 
-// ---------- Reset ----------
+
 function resetGame() {
   bullets = [];
   asteroids = [];
-
   enemies = [];
   enemyShots = [];
   enemySpawnTimer = 0;
@@ -286,17 +343,31 @@ function resetGame() {
   lives = 3;
   gameOver = false;
   lastShot = 0;
-
-  ship.x = W/2;
+  ship.x = W / 2;
   ship.vx = 0;
 
   spawnTimer = 0;
   invincibleUntil = 0;
 
-  hintEl.textContent = "";
+  // התחלה משלב 1 (האיטי)
+  currentLevelIndex = 0;
+  enemySpeedFactor = 0.4;  // מהירות התחלתית איטית
+  spawnRate = 0.3;         // קצב ספון התחלתי איטי מאוד
+  fireRateFactor = 0.5;    // קצב ירי התחלתי איטי מאוד
+  
+  // עדכון ה-HUD כולל השלב
   updateHUD();
+  
+  // הודעה על תחילת משחק
+  hintEl.textContent = `התחל! שלב ${currentLevelIndex + 1}`;
+  setTimeout(() => hintEl.textContent = "", 1200);
+
   initStars();
 }
+
+
+
+
 
 // ---------- Input ----------
 addEventListener("keydown", (e) => {
@@ -409,19 +480,25 @@ function drawEnemyShot(s) {
 
 function drawGameOver() {
   ctx.save();
-  ctx.fillStyle = "rgba(0,0,0,0.45)";
+  ctx.fillStyle = "rgba(0,0,0,0.65)";
   ctx.fillRect(0, 0, W, H);
 
   ctx.fillStyle = "rgba(255,255,255,0.95)";
   ctx.font = "700 42px system-ui";
   ctx.textAlign = "center";
-  ctx.fillText("Game Over", W/2, H/2 - 14);
+  ctx.fillText("Game Over", W/2, H/2 - 60);
 
-  ctx.font = "500 16px system-ui";
-  ctx.fillText("לחץ R כדי להתחיל מחדש", W/2, H/2 + 22);
+  // הצג את השלב הסופי והניקוד
+  ctx.font = "500 24px system-ui";
+  ctx.fillText(`הגעת לשלב ${currentLevelIndex + 1}`, W/2, H/2 - 10);
+  ctx.fillText(`ניקוד: ${score}`, W/2, H/2 + 30);
+
+  ctx.font = "500 18px system-ui";
+  ctx.fillText("לחץ R כדי להתחיל מחדש", W/2, H/2 + 80);
   ctx.restore();
 }
 
+// ---------- Update loop ----------
 // ---------- Update loop ----------
 let last = performance.now();
 
@@ -434,25 +511,40 @@ function tick(now) {
 
   // stars movement
   for (const s of stars) {
-    s.y += s.v * (dt/16);
+    s.y += s.v * (dt / 16);
     if (s.y > H) { s.y = -2; s.x = rnd(0, W); }
   }
   drawStars();
 
   if (!gameOver) {
+    // --- Level system ---
+    const currentLvl = getLevelByScore(score);
+    
+    // עדכון חלקי של המהירות והספאון לפי שלב
+    enemySpeedFactor += (currentLvl.enemySpeedMul - enemySpeedFactor) * 0.008;
+    spawnRate += (currentLvl.spawnRate - spawnRate) * 0.008;
+    fireRateFactor += (currentLvl.fireRateMul - fireRateFactor) * 0.008;
+
+    // הצגת הודעה קצרה לשחקן כשיש מעבר שלב
+    const newLevelIndex = LEVELS.indexOf(currentLvl);
+    if (newLevelIndex !== currentLevelIndex) {
+      currentLevelIndex = newLevelIndex;
+      hintEl.textContent = `שלב ${currentLevelIndex + 1}`;
+      setTimeout(() => hintEl.textContent = "", 1200);
+      updateHUD();
+    }
+
     // movement (keyboard + mobile)
-    const left  = keys.has("arrowleft") || keys.has("a") || btnLeftHeld;
+    const left = keys.has("arrowleft") || keys.has("a") || btnLeftHeld;
     const right = keys.has("arrowright") || keys.has("d") || btnRightHeld;
 
-    if (left)  ship.vx -= ship.speed * (dt/16);
-    if (right) ship.vx += ship.speed * (dt/16);
+    if (left) ship.vx -= ship.speed * (dt / 16);
+    if (right) ship.vx += ship.speed * (dt / 16);
 
     // friction / מגבלה
     ship.vx *= ship.friction;
     ship.x += ship.vx;
     ship.x = clamp(ship.x, ship.r, W - ship.r);
-
-
 
     // shoot
     if (keys.has("space") || keys.has("k") || btnFireHeld) {
@@ -460,12 +552,14 @@ function tick(now) {
     }
 
     // bullets update
-    for (const b of bullets) b.y += b.vy * (dt/16);
+    for (const b of bullets) b.y += b.vy * (dt / 16);
     bullets = bullets.filter(b => b.y > -20);
 
     // spawn asteroids
     spawnTimer += dt;
-    const spawnEvery = clamp(900 - score * 0.6, 280, 900);
+    // כאשר spawnRate קטן, אנחנו רוצים פחות אסטרואידים (מחלקים)
+    const spawnEvery = clamp((1200 - score * 0.5) / spawnRate, 350, 1200);
+
     if (spawnTimer >= spawnEvery) {
       spawnTimer = 0;
       spawnAsteroid();
@@ -473,7 +567,8 @@ function tick(now) {
 
     // spawn enemies
     enemySpawnTimer += dt;
-    const enemyEvery = clamp(1800 - score * 0.7, 650, 1800);
+    const enemyEvery = clamp((2200 - score * 0.6) / spawnRate, 700, 2200);
+
     if (enemySpawnTimer >= enemyEvery) {
       enemySpawnTimer = 0;
       spawnEnemy();
@@ -481,33 +576,35 @@ function tick(now) {
 
     // enemies update + shooting
     for (const e of enemies) {
-      e.x += e.vx * (dt/16);
+      e.x += e.vx * (dt / 16);
 
       // יורים רק כשהאויב על המסך
       if (e.x < -10 || e.x > W + 10) continue;
 
       e.cooldown -= dt;
       if (e.cooldown <= 0) {
-        e.cooldown = rnd(600, 1100);
+        // יריות איטיות בהתחלה
+        const baseCooldown = 1000; // זמן בסיסי בין יריות
+        e.cooldown = baseCooldown / fireRateFactor;
+        
         enemyShots.push({
           x: e.x,
           y: e.y + SIZES.enemyGunOffset,
           r: SIZES.enemyShotR,
-
-          vy: rnd(4.5, 6.2) + score * 0.0006
+          vy: (rnd(2.5, 3.5) + score * 0.0004) * enemySpeedFactor
         });
       }
     }
     enemies = enemies.filter(e => e.x > -80 && e.x < W + 80);
 
     // enemy shots update
-    for (const s of enemyShots) s.y += s.vy * (dt/16);
+    for (const s of enemyShots) s.y += s.vy * (dt / 16);
     enemyShots = enemyShots.filter(s => s.y < H + 40);
 
     // asteroids update
     for (const a of asteroids) {
-      a.y += a.vy * (dt/16);
-      a.x += a.vx * (dt/16);
+      a.y += a.vy * (dt / 16) * enemySpeedFactor;
+      a.x += a.vx * (dt / 16);
       if (a.x < a.r || a.x > W - a.r) a.vx *= -1;
     }
     asteroids = asteroids.filter(a => a.y < H + 60);
@@ -527,9 +624,8 @@ function tick(now) {
       }
       if (hit) {
         asteroids.splice(i, 1);
-        playSfx("explode");   // 🔊 פיצוץ
-    }
-
+        playSfx("explode");
+      }
     }
 
     // collisions bullet-enemy
@@ -550,7 +646,6 @@ function tick(now) {
         enemies.splice(i, 1);
         playSfx("explode");
       }
-
     }
 
     // collision enemy shot - ship
@@ -566,18 +661,17 @@ function tick(now) {
     for (const a of asteroids) {
       if (circleHit(a.x, a.y, a.r, ship.x, ship.y, ship.r)) {
         hitPlayer(now);
-        a.y = H + 200; // מסירים אותו מהר כדי שלא ייגע שוב
+        a.y = H + 200;
         break;
       }
     }
-
-    updateHUD();
   }
+
+  updateHUD();
 
   // draw entities
   for (const b of bullets) drawBullet(b);
   for (const s of enemyShots) drawEnemyShot(s);
-
   for (const a of asteroids) drawAsteroid(a);
   for (const e of enemies) drawEnemy(e);
 
@@ -587,6 +681,8 @@ function tick(now) {
 
   requestAnimationFrame(tick);
 }
+  
+
 function onResize() {
   fitToScreen();
   applyScale();

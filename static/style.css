@@ -53,15 +53,35 @@ body {
 
 /* HUD */
 .hud {
-  width: min(900px, calc(100vw - 32px));
   display: flex;
-  gap: 16px;
-  align-items: center;
-  flex-wrap: wrap;
-  opacity: .9;
+  gap: 20px;
+  font-family: Arial, sans-serif;
+  font-size: 16px;
+  color: white;
+  background: rgba(0, 0, 0, 0.6);
+  padding: 10px;
+  border-radius: 8px;
+  margin-bottom: 10px;
 }
 
-.hint { opacity: .9; }
+.hud div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+#level {
+  color: #ffcc00; /* צבע זהב לשלב */
+  font-weight: bold;
+}
+
+#hint {
+  font-family: Arial, sans-serif;
+  font-size: 18px;
+  color: #ffff00;
+  text-align: center;
+  min-height: 25px;
+}
 .mobile-controls {
   display: none;
   margin-top: 12px;
