@@ -1,0 +1,528 @@
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const scoreEl = document.getElementById("score");
+const livesEl = document.getElementById("lives");
+const hintEl  = document.getElementById("hint");
+
+let W = canvas.width, H = canvas.height;
+
+
+const ASPECT = 520 / 900; // גובה/רוחב
+
+function fitToScreen() {
+  const dpr = window.devicePixelRatio || 1;
+
+  // רוחב פנוי (הגבלה למקסימום 900)
+  const maxWidth = 900;
+  const paddingX = 16;
+
+  // גובה פנוי במסך (מורידים קצת בשביל header+hud)
+  const paddingY = 220; // אפשר לכוון: 180–260 לפי איך זה נראה אצלך
+
+  const availW = Math.min(maxWidth, window.innerWidth - paddingX);
+  const availH = Math.max(240, window.innerHeight - paddingY);
+
+  // שומרים יחס: קודם מחשבים לפי רוחב
+  let cssW = availW;
+  let cssH = Math.floor(cssW * ASPECT);
+
+  // אם הגובה לא נכנס — מצמצמים לפי גובה
+  if (cssH > availH) {
+    cssH = availH;
+    cssW = Math.floor(cssH / ASPECT);
+  }
+
+  canvas.style.width = cssW + "px";
+  canvas.style.height = cssH + "px";
+
+  canvas.width = Math.floor(cssW * dpr);
+  canvas.height = Math.floor(cssH * dpr);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  // חשוב: המידות הלוגיות של המשחק
+  W = cssW;
+  H = cssH;
+ 
+
+}
+
+
+// ---------- Helpers ----------
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+function circleHit(ax, ay, ar, bx, by, br) {
+  const dx = ax - bx, dy = ay - by;
+  return (dx*dx + dy*dy) <= (ar + br) * (ar + br);
+}
+// ---------- SFX (WebAudio) ----------
+let audioCtx = null;
+
+function ensureAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === "suspended") audioCtx.resume();
+}
+
+addEventListener("pointerdown", () => ensureAudio(), { once: true }); // מפעיל אודיו בלחיצה הראשונה
+
+function beep(freq, durMs, gainVal = 0.06, type = "square") {
+  ensureAudio();
+  const t0 = audioCtx.currentTime;
+
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(gainVal, t0 + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durMs / 1000);
+
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+
+  osc.start(t0);
+  osc.stop(t0 + durMs / 1000 + 0.02);
+}
+
+function playSfx(name) {
+  if (name === "shoot")    beep(700, 60, 0.05, "square");
+  if (name === "explode")  beep(240, 120, 0.09, "sawtooth");
+  if (name === "hit")      beep(160, 140, 0.11, "triangle");
+  if (name === "gameover") beep(110, 260, 0.12, "sawtooth");
+}
+
+// ---------- Game state ----------
+let keys = new Set();
+
+let bullets = [];
+let asteroids = [];
+
+let enemies = [];
+let enemyShots = [];
+let enemySpawnTimer = 0;
+
+let stars = [];
+
+let score = 0;
+let lives = 3;
+let gameOver = false;
+let lastShot = 0;
+
+let spawnTimer = 0;
+
+let invincibleUntil = 0; // חסינות אחרי פגיעה (ms)
+
+// ---------- Player ship ----------
+const ship = {
+  x: W/2,
+  y: H - 60,
+  r: 16,
+  vx: 0,
+  speed: 0.55,      // תאוצה
+  maxV: 6.5,        // מהירות מקס
+  friction: 0.90,
+
+  invMs: 900        // חסינות אחרי פגיעה (0.9 שניות)
+};
+
+// ---------- HUD ----------
+function updateHUD() {
+  scoreEl.textContent = String(score);
+  const hearts = "❤️".repeat(Math.max(0, lives));
+  livesEl.textContent = lives > 0 ? `${hearts} (${lives})` : "💀 (0)";
+}
+
+// ---------- Player hit (prevents multi-hit spam) ----------
+function hitPlayer(now) {
+  if (gameOver) return;
+  if (now < invincibleUntil) return;
+
+  lives -= 1;
+  playSfx("hit");
+
+  invincibleUntil = now + ship.invMs;
+  updateHUD();
+
+  if (lives <= 0) {
+    gameOver = true;
+    playSfx("gameover");
+
+    hintEl.textContent = "נגמרו החיים. לחץ R להתחלה מחדש.";
+  }
+}
+
+// ---------- Stars background ----------
+function initStars() {
+  stars = Array.from({length: 120}, () => ({
+    x: rnd(0, W), y: rnd(0, H), s: rnd(0.5, 2.2), v: rnd(0.2, 1.1)
+  }));
+}
+
+function drawStars() {
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  for (const s of stars) {
+    ctx.globalAlpha = clamp(s.s / 2.2, 0.25, 0.9);
+    ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- Spawning ----------
+function spawnAsteroid() {
+  const r = rnd(16, 34);
+  asteroids.push({
+    x: rnd(r, W - r),
+    y: -r - 10,
+    r,
+    vy: rnd(1.2, 2.8) + score * 0.0008,
+    vx: rnd(-0.6, 0.6)
+  });
+}
+
+function spawnEnemy() {
+  const r = 16;
+  const fromLeft = Math.random() < 0.5;
+  const y = rnd(40, 120);
+
+  enemies.push({
+    x: fromLeft ? -30 : W + 30,
+    y,
+    r,
+    vx: fromLeft ? rnd(2.2, 3.6) : -rnd(2.2, 3.6),
+    cooldown: rnd(450, 900) // זמן עד ירי הבא (ms)
+  });
+}
+
+// ---------- Reset ----------
+function resetGame() {
+  bullets = [];
+  asteroids = [];
+
+  enemies = [];
+  enemyShots = [];
+  enemySpawnTimer = 0;
+
+  score = 0;
+  lives = 3;
+  gameOver = false;
+  lastShot = 0;
+
+  ship.x = W/2;
+  ship.vx = 0;
+
+  spawnTimer = 0;
+  invincibleUntil = 0;
+
+  hintEl.textContent = "";
+  updateHUD();
+  initStars();
+}
+
+// ---------- Input ----------
+addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  if (k === "r") resetGame();
+
+  if (["arrowleft", "arrowright", " "].includes(e.key)) e.preventDefault();
+
+  keys.add(k);
+  if (e.key === " ") keys.add("space");
+});
+
+addEventListener("keyup", (e) => {
+  const k = e.key.toLowerCase();
+  keys.delete(k);
+  if (e.key === " ") keys.delete("space");
+});
+
+// ---------- Shooting ----------
+function shoot(now) {
+  if (now - lastShot < 140) return; // קצב ירי
+  lastShot = now;
+  bullets.push({ x: ship.x, y: ship.y - 18, r: 4, vy: -9 });
+  playSfx("shoot");
+
+}
+
+// ---------- Draw ----------
+function drawShip() {
+  ctx.save();
+  ctx.translate(ship.x, ship.y);
+
+  // הבהוב בזמן חסינות
+  const inv = performance.now() < invincibleUntil;
+  if (inv && Math.floor(performance.now() / 80) % 2 === 0) {
+    ctx.restore();
+    return;
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(0, -18);
+  ctx.lineTo(14, 16);
+  ctx.lineTo(0, 10);
+  ctx.lineTo(-14, 16);
+  ctx.closePath();
+
+  ctx.fillStyle = "rgba(220,240,255,0.95)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(120,190,255,0.75)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  if (Math.abs(ship.vx) > 0.7 && !gameOver) {
+    ctx.beginPath();
+    ctx.moveTo(-6, 16);
+    ctx.lineTo(0, 30);
+    ctx.lineTo(6, 16);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(255,170,60,0.9)";
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawBullet(b) {
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(255,240,170,0.95)";
+  ctx.fill();
+}
+
+function drawAsteroid(a) {
+  ctx.beginPath();
+  ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(180,190,210,0.55)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(230,240,255,0.25)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function drawEnemy(e) {
+  ctx.save();
+  ctx.translate(e.x, e.y);
+
+  ctx.beginPath();
+  ctx.moveTo(0, 14);
+  ctx.lineTo(18, 0);
+  ctx.lineTo(0, -14);
+  ctx.lineTo(-18, 0);
+  ctx.closePath();
+
+  ctx.fillStyle = "rgba(255,120,140,0.9)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,200,210,0.35)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawEnemyShot(s) {
+  ctx.beginPath();
+  ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(255,90,90,0.95)";
+  ctx.fill();
+}
+
+function drawGameOver() {
+  ctx.save();
+  ctx.fillStyle = "rgba(0,0,0,0.45)";
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  ctx.font = "700 42px system-ui";
+  ctx.textAlign = "center";
+  ctx.fillText("Game Over", W/2, H/2 - 14);
+
+  ctx.font = "500 16px system-ui";
+  ctx.fillText("לחץ R כדי להתחיל מחדש", W/2, H/2 + 22);
+  ctx.restore();
+}
+
+// ---------- Update loop ----------
+let last = performance.now();
+
+function tick(now) {
+  const dt = Math.min(32, now - last);
+  last = now;
+
+  // Background
+  ctx.clearRect(0, 0, W, H);
+
+  // stars movement
+  for (const s of stars) {
+    s.y += s.v * (dt/16);
+    if (s.y > H) { s.y = -2; s.x = rnd(0, W); }
+  }
+  drawStars();
+
+  if (!gameOver) {
+    // movement
+    const left  = keys.has("arrowleft") || keys.has("a");
+    const right = keys.has("arrowright") || keys.has("d");
+    if (left)  ship.vx -= ship.speed * (dt/16);
+    if (right) ship.vx += ship.speed * (dt/16);
+
+    ship.vx = clamp(ship.vx, -ship.maxV, ship.maxV);
+    ship.vx *= ship.friction;
+    ship.x += ship.vx * (dt/16);
+    ship.x = clamp(ship.x, ship.r, W - ship.r);
+
+    // shoot
+    if (keys.has("space") || keys.has("k")) shoot(now);
+
+    // bullets update
+    for (const b of bullets) b.y += b.vy * (dt/16);
+    bullets = bullets.filter(b => b.y > -20);
+
+    // spawn asteroids
+    spawnTimer += dt;
+    const spawnEvery = clamp(900 - score * 0.6, 280, 900);
+    if (spawnTimer >= spawnEvery) {
+      spawnTimer = 0;
+      spawnAsteroid();
+    }
+
+    // spawn enemies
+    enemySpawnTimer += dt;
+    const enemyEvery = clamp(1800 - score * 0.7, 650, 1800);
+    if (enemySpawnTimer >= enemyEvery) {
+      enemySpawnTimer = 0;
+      spawnEnemy();
+    }
+
+    // enemies update + shooting
+    for (const e of enemies) {
+      e.x += e.vx * (dt/16);
+
+      // יורים רק כשהאויב על המסך
+      if (e.x < -10 || e.x > W + 10) continue;
+
+      e.cooldown -= dt;
+      if (e.cooldown <= 0) {
+        e.cooldown = rnd(600, 1100);
+        enemyShots.push({
+          x: e.x,
+          y: e.y + 18,
+          r: 5,
+          vy: rnd(4.5, 6.2) + score * 0.0006
+        });
+      }
+    }
+    enemies = enemies.filter(e => e.x > -80 && e.x < W + 80);
+
+    // enemy shots update
+    for (const s of enemyShots) s.y += s.vy * (dt/16);
+    enemyShots = enemyShots.filter(s => s.y < H + 40);
+
+    // asteroids update
+    for (const a of asteroids) {
+      a.y += a.vy * (dt/16);
+      a.x += a.vx * (dt/16);
+      if (a.x < a.r || a.x > W - a.r) a.vx *= -1;
+    }
+    asteroids = asteroids.filter(a => a.y < H + 60);
+
+    // collisions bullet-asteroid
+    for (let i = asteroids.length - 1; i >= 0; i--) {
+      const a = asteroids[i];
+      let hit = false;
+      for (let j = bullets.length - 1; j >= 0; j--) {
+        const b = bullets[j];
+        if (circleHit(a.x, a.y, a.r, b.x, b.y, b.r)) {
+          bullets.splice(j, 1);
+          hit = true;
+          score += Math.round(10 + a.r);
+          break;
+        }
+      }
+      if (hit) {
+        asteroids.splice(i, 1);
+        playSfx("explode");   // 🔊 פיצוץ
+    }
+
+    }
+
+    // collisions bullet-enemy
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      const e = enemies[i];
+      let hit = false;
+
+      for (let j = bullets.length - 1; j >= 0; j--) {
+        const b = bullets[j];
+        if (circleHit(e.x, e.y, e.r, b.x, b.y, b.r)) {
+          bullets.splice(j, 1);
+          hit = true;
+          score += 50;
+          break;
+        }
+      }
+      if (hit) {
+        enemies.splice(i, 1);
+        playSfx("explode");
+      }
+
+    }
+
+    // collision enemy shot - ship
+    for (let i = enemyShots.length - 1; i >= 0; i--) {
+      const s = enemyShots[i];
+      if (circleHit(s.x, s.y, s.r, ship.x, ship.y, ship.r)) {
+        enemyShots.splice(i, 1);
+        hitPlayer(now);
+      }
+    }
+
+    // collision ship-asteroid
+    for (const a of asteroids) {
+      if (circleHit(a.x, a.y, a.r, ship.x, ship.y, ship.r)) {
+        hitPlayer(now);
+        a.y = H + 200; // מסירים אותו מהר כדי שלא ייגע שוב
+        break;
+      }
+    }
+
+    updateHUD();
+  }
+
+  // draw entities
+  for (const b of bullets) drawBullet(b);
+  for (const s of enemyShots) drawEnemyShot(s);
+
+  for (const a of asteroids) drawAsteroid(a);
+  for (const e of enemies) drawEnemy(e);
+
+  drawShip();
+
+  if (gameOver) drawGameOver();
+
+  requestAnimationFrame(tick);
+}
+function onResize() {
+  fitToScreen();
+
+  // מעדכנים עולם משחק אחרי שינוי גודל
+  ship.y = H - 60;
+  ship.x = clamp(ship.x, ship.r, W - ship.r);
+
+  // אם יש דברים קיימים על המסך, שלא יופיעו "תקועים" מחוץ למסך
+  bullets = bullets.filter(b => b.y > -30 && b.y < H + 30);
+  enemyShots = enemyShots.filter(s => s.y > -30 && s.y < H + 60);
+  asteroids = asteroids.filter(a => a.y < H + 80 && a.x > -80 && a.x < W + 80);
+  enemies = enemies.filter(e => e.x > -120 && e.x < W + 120);
+
+  initStars();
+}
+
+onResize();
+window.addEventListener("resize", onResize);
+
+// start
+resetGame();
+requestAnimationFrame(tick);

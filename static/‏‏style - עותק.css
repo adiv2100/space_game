@@ -1,0 +1,31 @@
+:root { font-family: system-ui, Arial; }
+body { margin: 0; background: #0b1020; color: #e8eeff; }
+.top { padding: 14px 16px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.top h1 { margin: 0 0 6px; font-size: 20px; }
+.sub { margin: 0; opacity: .8; font-size: 14px; }
+
+.wrap { padding: 14px 16px; display: grid; gap: 10px; place-items: start; }
+#game {
+  background: radial-gradient(800px 520px at 50% 40%, #111b3a 0%, #070b18 55%, #050713 100%);
+  border-radius: 14px;
+  border: 1px solid rgba(255,255,255,.10);
+  box-shadow: 0 14px 40px rgba(0,0,0,.35);
+  width: min(900px, calc(100vw - 32px));
+  height: auto;
+  display: block;
+}
+
+.hud { display:flex; gap: 16px; align-items: center; flex-wrap: wrap; opacity: .9; }
+.hint { opacity: .9; }
+/* חשוב: מונע "גלילה/זום" בזמן משחק */
+#game{
+  width: min(900px, calc(100vw - 16px));
+  height: auto;
+  aspect-ratio: 900 / 520;
+  display: block;
+  margin: 0 auto;
+}
+
+.wrap{ width: 100%; }
+
+

@@ -1,0 +1,17 @@
+# מערכת
+.DS_Store
+Thumbs.db
+
+# Node / Frontend
+node_modules/
+
+# Python (אם יש)
+__pycache__/
+*.pyc
+.venv/
+
+# סודות
+.env
+
+# קבצים זמניים
+*.log

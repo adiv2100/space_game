@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>🚀 Space Game</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="top">
+    <h1>🚀 משחק חלליות</h1>
+    <p class="sub">חצים/‏A,D לזוז · רווח/‏K לירות · R להתחיל מחדש</p>
+  </header>
+
+  <main class="wrap">
+    <canvas id="game" width="900" height="520"></canvas>
+    
+
+    <section class="hud">
+      <div>ניקוד: <span id="score">0</span></div>
+      <div>חיים: <span id="lives">3</span></div>
+      <div class="hint" id="hint"></div>
+    </section>
+  </main>
+
+  <script src="/static/game.js"></script>
+</body>
+</html>
